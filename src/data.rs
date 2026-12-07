@@ -384,6 +384,7 @@ mod tests {
         }];
         data.automation = Some(crate::scheduler::Preferences {
             enabled: true,
+            auto_update: true,
             interval_minutes: 60,
             stack_ids: vec![data.stacks[0].id.clone()],
         });
@@ -398,6 +399,10 @@ mod tests {
         assert_eq!(
             db.get_setting("automation").unwrap().unwrap()["stack_ids"][0],
             stack.id
+        );
+        assert_eq!(
+            db.get_setting("automation").unwrap().unwrap()["auto_update"],
+            true
         );
         assert_eq!(db.import_config(&data, true).unwrap(), (0, 0));
         drop(db);

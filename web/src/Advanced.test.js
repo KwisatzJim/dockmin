@@ -23,8 +23,14 @@ test('Compose edits require validation and confirmation; typing after validation
  const writes=api.mock.calls.filter(([path,options])=>path.endsWith('/compose')&&options?.method==='POST');expect(writes).toHaveLength(1);expect(JSON.parse(writes[0][1].body).confirm).toBe('Media');
 });
 test('scheduled checks save the enabled interval without invoking an update action',async()=>{
- const api=vi.fn(async()=>({preferences:{enabled:true,interval_minutes:1440,stack_ids:[]}}));render(Schedule,{api,stacks:[stack]});const interval=screen.getByLabelText('Check interval (minutes)');await waitFor(()=>expect(api).toHaveBeenCalledWith('/automation'));await fireEvent.input(interval,{target:{value:'60'}});await fireEvent.submit(interval.closest('form'));
- await waitFor(()=>expect(api).toHaveBeenCalledWith('/automation',expect.objectContaining({method:'POST',body:JSON.stringify({enabled:true,interval_minutes:60,stack_ids:[]})})));expect(api.mock.calls.some(([path])=>path.includes('bulk')||path.includes('actions'))).toBe(false);
+ const api=vi.fn(async()=>({preferences:{enabled:true,interval_minutes:1440,stack_ids:[]}}));render(Schedule,{api,stacks:[stack]});const interval=screen.getByLabelText('Check interval (minutes)');await waitFor(()=>expect(interval.disabled).toBe(false));await fireEvent.input(interval,{target:{value:'60'}});await fireEvent.submit(interval.closest('form'));
+ await waitFor(()=>expect(api).toHaveBeenCalledWith('/automation',expect.objectContaining({method:'POST',body:JSON.stringify({enabled:true,auto_update:false,interval_minutes:60,stack_ids:[]})})));expect(api.mock.calls.some(([path])=>path.includes('bulk')||path.includes('actions'))).toBe(false);
+ await screen.findByRole('status');
+ const automatic=screen.getByLabelText('Automatically apply available updates');
+ expect(automatic.checked).toBe(false);
+ await fireEvent.click(automatic);
+ await fireEvent.submit(interval.closest('form'));
+ await waitFor(()=>expect(api).toHaveBeenCalledWith('/automation',expect.objectContaining({method:'POST',body:JSON.stringify({enabled:true,auto_update:true,interval_minutes:60,stack_ids:[]})})));
 });
 test('data restore confirms the targets and leaves configuration restoration opt-in',async()=>{
  const backup={id:'b',created:1,bytes:1024,mounts:1,sources:['media-data']};

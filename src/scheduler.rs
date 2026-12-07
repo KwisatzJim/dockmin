@@ -11,6 +11,7 @@ use std::sync::Arc;
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub enabled: bool,
+    pub auto_update: bool,
     pub interval_minutes: u64,
     pub stack_ids: Vec<String>,
 }
@@ -18,6 +19,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             enabled: true,
+            auto_update: false,
             interval_minutes: 1440,
             stack_ids: vec![],
         }
@@ -68,7 +70,7 @@ pub fn start(s: Arc<AppState>) {
                 break;
             }
             if let Err(e) = tick(&s, now()).await {
-                eprintln!("Scheduled checks: {e}");
+                eprintln!("Scheduled updates: {e}");
             }
             tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs(30))=>{},_=s.shutdown_changed.notified()=>{break;}}
         }
@@ -81,16 +83,20 @@ pub async fn tick(s: &Arc<AppState>, time: i64) -> anyhow::Result<usize> {
         return Ok(0);
     }
     let hosts = s.db.hosts()?;
+    let interval = (prefs.interval_minutes * 60) as i64;
     let mut count = 0;
     for stack in s.db.stacks()? {
         if !prefs.stack_ids.is_empty() && !prefs.stack_ids.contains(&stack.id) {
             continue;
         }
-        let last =
-            s.db.record("scheduled", &stack.id)?
-                .and_then(|v| v["checked"].as_i64())
-                .unwrap_or(0);
-        if time < last.saturating_add((prefs.interval_minutes * 60) as i64) {
+        let mut last = s.db.record("scheduled", &stack.id)?.unwrap_or(Value::Null);
+        let due = time
+            >= last["checked"]
+                .as_i64()
+                .unwrap_or(0)
+                .saturating_add(interval);
+        let pending_update = prefs.auto_update && last["pending_update"] == true && !due;
+        if !due && !pending_update {
             continue;
         }
         if s.db.active_on_host(&stack.host_id)? {
@@ -99,6 +105,22 @@ pub async fn tick(s: &Arc<AppState>, time: i64) -> anyhow::Result<usize> {
         let Some(host) = hosts.iter().find(|h| h.id == stack.host_id) else {
             continue;
         };
+        if pending_update {
+            let latest = crate::updates::for_stack(&s.db.jobs()?, &stack.id);
+            if latest.state == "available" && latest.job_id.as_deref() == last["job_id"].as_str() {
+                jobs::enqueue(
+                    s.clone(),
+                    host.clone(),
+                    Some(stack.clone()),
+                    "update".into(),
+                )
+                .await?;
+                count += 1;
+            }
+            last["pending_update"] = json!(false);
+            s.db.put_record("scheduled", &stack.id, "", &last)?;
+            continue;
+        }
         let job = jobs::enqueue(
             s.clone(),
             host.clone(),
@@ -110,7 +132,7 @@ pub async fn tick(s: &Arc<AppState>, time: i64) -> anyhow::Result<usize> {
             "scheduled",
             &stack.id,
             "",
-            &json!({"stack_id":stack.id,"checked":time,"job_id":job.id}),
+            &json!({"stack_id":stack.id,"checked":time,"job_id":job.id,"pending_update":prefs.auto_update}),
         )?;
         count += 1;
     }
@@ -263,6 +285,54 @@ mod tests {
             )
             .unwrap();
         assert_eq!(tick(&state, 100001).await.unwrap(), 0);
+        assert!(!preferences(&state).unwrap().auto_update);
+        state
+            .db
+            .set_setting(
+                "automation",
+                &json!({"enabled":true,"auto_update":true,"interval_minutes":1440,"stack_ids":["s"]}),
+            )
+            .unwrap();
+        let check = crate::db::Job {
+            id: "scheduled-available".into(),
+            host_id: "h".into(),
+            stack_id: Some("s".into()),
+            action: "check-updates".into(),
+            state: "queued".into(),
+            created: now(),
+            finished: None,
+            output: String::new(),
+        };
+        state.db.create_job(&check).unwrap();
+        state
+            .db
+            .update_job(&check.id, "succeeded", "app: update available — new", true)
+            .unwrap();
+        assert_eq!(tick(&state, 100002).await.unwrap(), 0);
+        state
+            .db
+            .put_record(
+                "scheduled",
+                "s",
+                "",
+                &json!({"stack_id":"s","checked":100002,"job_id":check.id,"pending_update":true}),
+            )
+            .unwrap();
+        assert_eq!(tick(&state, 100003).await.unwrap(), 1);
+        state.db.recover().unwrap();
+        assert_eq!(tick(&state, 100004).await.unwrap(), 0);
+        let scheduled = state.db.record("scheduled", "s").unwrap().unwrap();
+        assert_eq!(scheduled["pending_update"], false);
+        assert_eq!(
+            state
+                .db
+                .jobs()
+                .unwrap()
+                .iter()
+                .filter(|j| j.action == "update")
+                .count(),
+            1
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(folder);
     }

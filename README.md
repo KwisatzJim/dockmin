@@ -253,10 +253,12 @@ managed SSH connections at startup.
 
 ## Scheduled checks and notifications
 
-Settings → Scheduled update checks defaults to every 24 hours for all stacks.
-Choose an interval from 15 minutes to seven days, select stacks, or disable it.
-The first scheduler pass is one minute after startup. Busy hosts are deferred;
-checks do not pull images or recreate containers. Scheduling survives restarts.
+Settings → Scheduled updates checks all stacks every 24 hours by default.
+Choose an interval from 15 minutes to seven days, select stacks, or disable checks.
+Enable **Automatically apply available updates** to run the standard stack update
+when a scheduled check finds newer images. This can recreate containers.
+An empty stack selection includes stacks added later. The first scheduler pass
+is one minute after startup. Busy hosts are deferred, and settings survive restarts.
 Notifications records new update availability and failed operations. Repeated
 unchanged alerts are suppressed. Browser alerts are opt-in per device and work
 while Dockmin is open; the inbox records alerts while you are signed out.
