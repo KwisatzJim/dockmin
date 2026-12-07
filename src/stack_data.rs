@@ -130,18 +130,56 @@ pub async fn download(
     });
     let mut out = child.stdout.take().unwrap();
     let mut ready = vec![0u8; b"DOCKMIN_BACKUP_READY\n".len()];
-    tokio::time::timeout(
-        std::time::Duration::from_secs(30),
-        out.read_exact(&mut ready),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("Backup download timed out"))?
-    .map_err(anyhow::Error::from)?;
+    let idle_timeout = std::time::Duration::from_secs(30);
+    tokio::time::timeout(idle_timeout, out.read_exact(&mut ready))
+        .await
+        .map_err(|_| anyhow::anyhow!("Backup download timed out"))?
+        .map_err(anyhow::Error::from)?;
     ensure(
         ready == b"DOCKMIN_BACKUP_READY\n",
         "Backup download could not be started",
     )?;
-    let stream = async_stream::stream! {let _permit=permit;let mut buffer=[0u8;65536];loop{match out.read(&mut buffer).await{Ok(0)=>break,Ok(n)=>yield Ok::<Bytes,std::io::Error>(Bytes::copy_from_slice(&buffer[..n])),Err(e)=>{yield Err(e);break;}}}match child.wait().await{Ok(status)if status.success()=>{},_=>yield Err(std::io::Error::other("Backup download failed"))}};
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(2);
+    let transfer = tokio::spawn(async move {
+        let _permit = permit;
+        let mut buffer = [0u8; 65536];
+        loop {
+            let n = tokio::select! {
+                _ = sender.closed() => return Ok(()),
+                read = tokio::time::timeout(idle_timeout, out.read(&mut buffer)) => read??,
+            };
+            if n == 0 {
+                break;
+            }
+            let chunk = Bytes::copy_from_slice(&buffer[..n]);
+            if tokio::time::timeout(idle_timeout, sender.send(chunk))
+                .await?
+                .is_err()
+            {
+                return Ok(());
+            }
+        }
+        tokio::select! {
+            _ = sender.closed() => Ok(()),
+            status = tokio::time::timeout(idle_timeout, child.wait()) => {
+                if status??.success() {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("Backup download failed"))
+                }
+            }
+        }
+    });
+    let stream = async_stream::stream! {
+        while let Some(chunk) = receiver.recv().await {
+            yield Ok::<_, std::io::Error>(chunk);
+        }
+        match transfer.await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => yield Err(error),
+            Err(error) => yield Err(std::io::Error::other(error)),
+        }
+    };
     let mut response = Body::from_stream(stream).into_response();
     response
         .headers_mut()
@@ -258,22 +296,34 @@ def restore_mount(mount,root,index):
         script='mkdir -m 700 /backup/extracted-'+str(index)+'; tar --acls --xattrs --numeric-owner -xzpf '+archive+' -C /backup/extracted-'+str(index)+'; cat /backup/extracted-'+str(index)+'/data > /data; cp --attributes-only --preserve=all /backup/extracted-'+str(index)+'/data /data; rm -rf /backup/extracted-'+str(index)
     else:script='find /data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar --acls --xattrs --numeric-owner --same-owner -xzpf '+archive+' -C /data'
     helper(mount,root,script,False)
+
+def resume_services(previous):
+    original_error=sys.exc_info()[1]
+    try:
+        still_running=set(running_services())
+        stopped=[name for name in previous if name not in still_running]
+        if stopped:compose(['start']+stopped)
+    except Exception as error:
+        if original_error is None:raise
+        print('Could not restart previously running services: '+str(error),file=sys.stderr,flush=True)
 "#;
 const BACKUP: &str = r#"
 ensure_helper();selected=select_mounts(data['mount_ids']);running=running_services()
-if running:compose(['stop']+running)
-try:create_backup(data['backup_id'],selected,running);print('Stack data backup completed and verified.',flush=True)
+try:
+    if running:compose(['stop']+running)
+    create_backup(data['backup_id'],selected,running)
 finally:
-    if running:compose(['start']+running)
+    if running:resume_services(running)
+print('Stack data backup completed and verified.',flush=True)
 "#;
 const RESTORE: &str = r#"
 ensure_helper();root,manifest=verify_backup(data['backup_id']);selected=select_mounts([m['id'] for m in manifest['mounts']]);current={m['id']:m for m in selected}
 if any(m['kind']!=current[m['id']]['kind'] or m['type']!=current[m['id']]['type'] or m['source']!=current[m['id']]['source'] for m in manifest['mounts']):raise RuntimeError('Backup mount targets changed. Restore only to the original matching sources.')
 if data['configuration']:ensure_checkpoint_images(manifest['checkpoint'])
 running=running_services()
-if running:compose(['stop']+running)
 touched=False;success=False;configuration_restored=False
 try:
+    if running:compose(['stop']+running)
     create_backup(data['safety_id'],selected,running);print('Safety backup completed. Restoring selected data...',flush=True)
     for i,m in enumerate(manifest['mounts']):
         touched=True;restore_mount(m,root,i)
@@ -284,7 +334,7 @@ try:
     success=True
     print('Stack data restored. Safety backup: '+data['safety_id'],flush=True)
 finally:
-    if running and not configuration_restored and (success or not touched):compose(['start']+running)
+    if running and not configuration_restored and (success or not touched):resume_services(running)
     elif not success and touched:print('Restore did not complete. Services remain stopped; restore the safety backup before restarting.',flush=True)
 "#;
 

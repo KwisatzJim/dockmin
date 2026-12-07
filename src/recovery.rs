@@ -142,7 +142,7 @@ def save_checkpoint(ident,require_containers=True):
             execute(['docker','image','tag',image,tag]);details=json.loads(execute(['docker','image','inspect',image]).stdout)[0];refs=details.get('RepoDigests') or [];images[service]={'image':tag,'registry':refs[0] if refs else None};
             if c['State']['Running']:running.append(service)
     if require_containers and not images:raise RuntimeError('No existing containers to checkpoint. Deploy this new stack first.')
-    point={'id':ident,'stack_id':s['id'],'host_id':s['host_id'],'created':int(time.time()),'files':files,'images':images,'running':list(set(running))}
+    point={'id':ident,'stack_id':s['id'],'host_id':s['host_id'],'created':int(time.time()),'files':files,'images':images,'running':list(set(running)),'dotenv_present':any(f['path']==str(dotenv) for f in files)}
     (root/'manifest.json').write_text(json.dumps(point));os.chmod(root/'manifest.json',0o600)
     return point
 def public_checkpoint(point):return {k:point[k] for k in ['id','stack_id','host_id','created','images','running']}
@@ -153,12 +153,20 @@ def ensure_checkpoint_images(point):
             execute(['docker','pull',image['registry']]);execute(['docker','image','tag',image['registry'],image['image']])
 def restore_checkpoint(point):
     # Check every saved file and image before replacing anything.
+    absent_dotenv=None
+    if point.get('dotenv_present') is False:
+        dotenv=pathlib.Path(sources()[0]).parent/'.env'
+        if not any(pathlib.Path(f['path'])==dotenv for f in point['files']):
+            if dotenv.is_symlink() or (dotenv.exists() and not dotenv.is_file()):
+                raise RuntimeError('Refusing to remove a non-regular .env during rollback.')
+            absent_dotenv=dotenv
     for f in point['files']:
         if digest(pathlib.Path(f['backup']).read_bytes())!=f['sha256']:raise RuntimeError('Checkpoint file checksum mismatch.')
         if pathlib.Path(f['path']).is_symlink():raise RuntimeError('Refusing to replace a symlink during rollback.')
     ensure_checkpoint_images(point)
     for f in point['files']:
         target=pathlib.Path(f['path']);fd,temp=tempfile.mkstemp(prefix='.dockmin-rollback-',dir=target.parent);os.close(fd);shutil.copy2(f['backup'],temp);os.chmod(temp,f.get('mode',0o600));os.replace(temp,target)
+    if absent_dotenv is not None:absent_dotenv.unlink(missing_ok=True)
     active=pathlib.Path(s['directory'])/'.dockmin'/'active-images.json';active.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
     active.write_text(json.dumps({'services':{name:{'image':item['image']} for name,item in point['images'].items()}}));os.chmod(active,0o600)
     currently=running_services();stop=[name for name in currently if name not in point['running']]

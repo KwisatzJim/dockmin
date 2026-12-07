@@ -22,7 +22,7 @@ beforeEach(() => {
       if (body.action === 'check-updates') {
         data = { ...data, updates: Object.fromEntries(body.stack_ids.map(id => [id, { state: 'queued' }])) };
       }
-      response = { jobs: body.stack_ids.map(id => ({ id: `job-${id}` })) };
+      response = { jobs: body.stack_ids.map(id => ({ id: `job-${id}`, stack_id: id })) };
     } else throw new Error(`Unexpected request ${url}`);
     return { ok: true, status: 200, text: async () => JSON.stringify(response) };
   }));
@@ -70,6 +70,37 @@ test('Update All confirms the targets and submits only stacks with confirmed upd
   expect(request.only_available).toBe(true);
   expect(request.confirm).toBe('UPDATE SELECTED');
   expect(screen.getByRole('heading', { name: 'Overview', exact: true })).toBeTruthy();
+});
+
+test('Check All submits batches of at most 32 stacks', async () => {
+  data.stacks = Array.from({ length: 33 }, (_, i) => ({
+    ...data.stacks[0], id: `stack-${i}`, name: `Stack ${i}`
+  }));
+  render(App);
+  await screen.findByRole('heading', { name: 'Overview', exact: true });
+  await fireEvent.click(screen.getByRole('button', { name: 'Check All for Updates', exact: true }));
+  await screen.findByText(/Checking 33 stacks for image updates/);
+  const batches = calls.filter(call => call.url === '/api/bulk').map(call => call.body.stack_ids);
+  expect(batches.map(batch => batch.length)).toEqual([32, 1]);
+  expect(batches.flat()).toEqual(data.stacks.map(stack => stack.id));
+});
+
+test('a failed bulk batch reports confirmed and remaining targets', async () => {
+  data.stacks = Array.from({ length: 65 }, (_, i) => ({
+    ...data.stacks[0], id: `stack-${i}`, name: `Stack ${i}`
+  }));
+  const handler = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (url === '/api/bulk' && JSON.parse(options.body).stack_ids[0] === 'stack-32') {
+      return { ok: false, status: 400, text: async () => JSON.stringify({ error: 'Job queue is full' }) };
+    }
+    return handler(url, options);
+  }));
+  render(App);
+  await screen.findByRole('heading', { name: 'Overview', exact: true });
+  await fireEvent.click(screen.getByRole('button', { name: 'Check All for Updates', exact: true }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/unconfirmed for: Office \/ Stack 32.*Still to submit: Office \/ Stack 64/);
+  expect(screen.getByText(/^Queued 32:/)).toBeTruthy();
 });
 
 test('a fresh password login lands on Overview', async () => {

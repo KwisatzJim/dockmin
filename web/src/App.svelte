@@ -94,7 +94,44 @@
   function toggle(id) { selected = selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]; }
   async function bulk(action, ids, onlyAvailable = false) {
     const stayOnOverview = tab === 'overview';
-    const run = async () => { const result = await api('/bulk', { method: 'POST', body: JSON.stringify({ stack_ids: ids, action, only_available: onlyAvailable, confirm: action === 'update' ? 'UPDATE SELECTED' : '' }) }); await refresh(); if (action === 'check-updates' && !stayOnOverview) tab = 'operations'; if (result.jobs.length && !stayOnOverview) await openJob(result.jobs[0].id); notice = action === 'check-updates' ? `Checking ${result.jobs.length} stacks for image updates. Results update here as each check finishes.` : `Queued ${result.jobs.length} ${action} operations.`; };
+    const targets = new Map(stacks.map(s => [s.id, `${hostName(s.host_id)} / ${s.name}`]));
+    const run = async () => {
+      const batchSize = 32;
+      const queued = [];
+      for (let offset = 0; offset < ids.length; offset += batchSize) {
+        const batch = ids.slice(offset, offset + batchSize);
+        try {
+          const result = await api('/bulk', {
+            method: 'POST',
+            body: JSON.stringify({
+              stack_ids: batch,
+              action,
+              only_available: onlyAvailable,
+              confirm: action === 'update' ? 'UPDATE SELECTED' : ''
+            })
+          });
+          queued.push(...result.jobs);
+        } catch (e) {
+          const labels = stackIds => stackIds.map(id => targets.get(id) || id).join(', ');
+          const remaining = ids.slice(offset + batch.length);
+          notice = queued.length ? `Queued ${queued.length}: ${labels(queued.map(job => job.stack_id))}.` : '';
+          error = `${e.message}. Queueing unconfirmed for: ${labels(batch)}. Check operation history before retrying.`;
+          if (remaining.length) error += ` Still to submit: ${labels(remaining)}.`;
+          await refresh().catch(() => {});
+          return;
+        }
+      }
+      notice = action === 'check-updates'
+        ? `Checking ${queued.length} stacks for image updates. Results update here as each check finishes.`
+        : `Queued ${queued.length} ${action} operations.`;
+      try {
+        await refresh();
+        if (action === 'check-updates' && !stayOnOverview) tab = 'operations';
+        if (queued.length && !stayOnOverview) await openJob(queued[0].id);
+      } catch (e) {
+        error = e.message;
+      }
+    };
     if (action === 'update') ask(`Update ${ids.length} stacks`, `Targets: ${stacks.filter(s => ids.includes(s.id)).map(s => `${hostName(s.host_id)} / ${s.name}`).join(', ')}. Updates run one at a time on each host.`, 'UPDATE SELECTED', run);
     else await attempt(run);
   }
