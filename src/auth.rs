@@ -11,6 +11,8 @@ use axum::{
 };
 use std::sync::Arc;
 
+pub(crate) const SESSION_MAX_AGE_SECONDS: u32 = 7 * 24 * 60 * 60;
+
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
     Argon2::default()
         .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))

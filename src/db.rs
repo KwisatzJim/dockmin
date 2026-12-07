@@ -107,7 +107,11 @@ impl Database {
         c.execute("DELETE FROM sessions WHERE rowid NOT IN (SELECT rowid FROM sessions ORDER BY rowid DESC LIMIT 63)", [])?;
         c.execute(
             "INSERT INTO sessions VALUES(?1,?2,?3)",
-            params![token, csrf, now() + 43200],
+            params![
+                token,
+                csrf,
+                now() + i64::from(crate::auth::SESSION_MAX_AGE_SECONDS)
+            ],
         )?;
         Ok((token, csrf))
     }

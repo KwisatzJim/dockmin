@@ -302,7 +302,9 @@ async fn login(
     let mut response = Json(json!({"csrf":csrf})).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        cookie(&s, &token, 43200).parse().unwrap(),
+        cookie(&s, &token, auth::SESSION_MAX_AGE_SECONDS)
+            .parse()
+            .unwrap(),
     );
     Ok(response)
 }
