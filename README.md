@@ -2,8 +2,12 @@
 
 A web interface and Linux service for administering Docker Compose stacks and
 standalone containers across Linux hosts over SSH. Packaged for ARM64 Linux
-with systemd; developed on Raspberry Pi OS Trixie.
+with systemd.
 Inspired by [Dockman](https://github.com/KwisatzJim/dockman).
+
+Review the target and warning before clicking the action button. You no longer
+need to retype names or confirmation phrases. Password checks and SSH fingerprint
+verification still apply.
 
 ## What works
 
@@ -212,7 +216,7 @@ A browser disconnect does not cancel a job. SSH disconnects, timeouts, and
 service restarts can leave the remote result uncertain. Inspect Docker status
 before retrying; the service never claims a transactional update or rollback.
 Stop uses `docker compose stop`, preserving containers and volumes. Cleanup is
-host-wide, requires typed confirmation, and never deletes volumes. Removing a
+host-wide, requires a confirmation click, and never deletes volumes. Removing a
 registered stack or host only removes its Dockmin configuration.
 
 Settings provides two downloads:
@@ -266,7 +270,7 @@ while Dockmin is open; the inbox records alerts while you are signed out.
 ## Compose editing, deployments, and rollback
 
 Compose stacks → Edit Compose loads the registered files. Validate and review
-the diff, then confirm the stack name to save. Each file is limited to 256 KiB,
+the diff, then click **Save Compose files**. Each file is limited to 256 KiB,
 with a 1 MiB combined edit limit. Changed files are backed up under
 `STACK_DIRECTORY/.dockmin/compose-history`; files changed outside Dockmin are
 rejected until you reload. Validation and saving do not recreate containers.
@@ -305,8 +309,8 @@ cleanup preserves containers referenced by retained rollback checkpoints and
 Dockmin previous-version containers. Explicitly removing a retained container
 still removes its writable-layer data and makes that rollback target unavailable.
 
-Terminal is available beside running services and containers. Confirm the
-container and choose sh, bash, or ash. It uses a Docker exec TTY over an
+Terminal is available beside running services and containers. Check the
+container name, choose sh, bash, or ash, and click **Open terminal**. It uses a Docker exec TTY over an
 origin-checked WebSocket, so the restricted SSH service key does not require SSH
 PTY permission. Tickets last 60 seconds and can be used once. Up to four sessions
 can run, each for at most one hour; expired sessions disconnect. Terminal input

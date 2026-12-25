@@ -49,10 +49,9 @@ test('Dockman import previews counts and requires explicit confirmation before m
   const file={name:'hosts.json',size:100,text:async()=>JSON.stringify(value)};
   await fireEvent.change(screen.getByLabelText('Import Dockmin configuration or Dockman hosts.json'),{target:{files:[file]}});
   await screen.findByText(/hosts.json: 1 hosts and 1 stacks/);
-  const confirm=screen.getByLabelText('Type IMPORT CONFIGURATION to merge');
-  expect(screen.getByRole('button',{name:'Import configuration',exact:true}).disabled).toBe(true);
+  const confirm=screen.getByRole('button',{name:'Import configuration',exact:true});
   expect(api.mock.calls.filter(([path])=>path==='/config/import')).toHaveLength(0);
-  await fireEvent.input(confirm,{target:{value:'IMPORT CONFIGURATION'}});await fireEvent.submit(confirm.closest('form'));
+  await fireEvent.click(confirm);
   await waitFor(()=>expect(api).toHaveBeenCalledWith('/config/import',expect.objectContaining({body:JSON.stringify({configuration:value,confirm:'IMPORT CONFIGURATION',apply_settings:false})})));
 });
 

@@ -5,7 +5,7 @@
   let form = { ...preferences }, pending = false, error = '', notice = '';
   let currentPassword = '', newPassword = '', repeatPassword = '', backupPassword = '';
   let scheduleRevision=0;
-  let configuration = null, fileName = '', importConfirmation = '', applySettings = false;
+  let configuration = null, fileName = '', applySettings = false;
   async function run(task) { pending = true; error = ''; notice = ''; try { await task(); } catch(e) { error = e.message; } finally { pending = false; } }
   async function save(event) { event.preventDefault(); await run(async () => { await api('/settings', { method:'POST', body:JSON.stringify(form) }); await changed(); notice = 'Settings saved.'; }); }
   async function password(event) { event.preventDefault(); await run(async () => {
@@ -18,7 +18,7 @@
     if(!response.ok) { const result = await response.json(); throw new Error(result.error || 'Download failed'); }
     const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  async function loadFile(event) { configuration = null; importConfirmation = ''; await run(async () => {
+  async function loadFile(event) { configuration = null; await run(async () => {
     const file = event.target.files[0]; if(!file) return; if(file.size > 1024*1024) throw new Error('Configuration file must be smaller than 1 MiB.');
     const value = JSON.parse(await file.text());
     if(!Array.isArray(value) && !(value.format === 'dockmin' && [1,2].includes(value.version) && Array.isArray(value.hosts) && Array.isArray(value.stacks))) throw new Error('Choose a Dockmin export or Dockman hosts.json file.');
@@ -27,9 +27,9 @@
   $: incomingHosts = configuration ? (Array.isArray(configuration) ? configuration.length : configuration.hosts.length) : 0;
   $: incomingStacks = configuration ? (Array.isArray(configuration) ? configuration.reduce((n,h) => n + (h.compose_dirs?.length || 0),0) : configuration.stacks.length) : 0;
   async function importFile(event) { event.preventDefault(); await run(async () => {
-    const result = await api('/config/import', { method:'POST', body:JSON.stringify({configuration,confirm:importConfirmation,apply_settings:applySettings && !Array.isArray(configuration)}) });
+    const result = await api('/config/import', { method:'POST', body:JSON.stringify({configuration,confirm:'IMPORT CONFIGURATION',apply_settings:applySettings && !Array.isArray(configuration)}) });
     if (applySettings && !Array.isArray(configuration)) form = {...configuration.settings};
-    configuration = null; importConfirmation = ''; await changed(); scheduleRevision++; notice = `Imported ${result.hosts_added} new hosts and ${result.stacks_added} new stacks.`;
+    configuration = null; await changed(); scheduleRevision++; notice = `Imported ${result.hosts_added} new hosts and ${result.stacks_added} new stacks.`;
   }); }
 </script>
 <div class="settings-grid">
@@ -54,7 +54,7 @@
     <form onsubmit={importFile}><label>Import Dockmin configuration or Dockman hosts.json<input type="file" accept=".json,application/json" onchange={loadFile} disabled={pending} /></label>
       {#if configuration}<p>{fileName}: {incomingHosts} hosts and {incomingStacks} stacks. Existing aliases and identical stacks are skipped; existing configuration is preserved.</p>
         {#if !Array.isArray(configuration)}<label class="inline-option"><input type="checkbox" bind:checked={applySettings} /> Apply imported settings</label>{/if}
-        <label>Type IMPORT CONFIGURATION to merge<input bind:value={importConfirmation} autocomplete="off" /></label><button disabled={pending || importConfirmation !== 'IMPORT CONFIGURATION'}>Import configuration</button>
+        <button disabled={pending}>Import configuration</button>
       {/if}
     </form>
   </section>

@@ -10,7 +10,7 @@
   import LiveLogs from './LiveLogs.svelte';
   let signedIn = false, ready = false, password = '', csrf = '', error = '', notice = '', pending = false;
   let hosts = [], stacks = [], jobs = [], statuses = {}, updates = {}, tab = 'overview', filter = 'all', selected = [];
-  let modal = null, activeJob = null, stream = null, confirmation = '', timer;
+  let modal = null, activeJob = null, stream = null, timer;
   let hostForm = { id: '', name: '', alias: '' }, newConnection=false, connectionForm={address:'',user:'jim',port:22};
   let stackForm = { id: '', host_id: '', name: '', directory: '', project: '', files: [] }, filesText = '';
   let notifications = [], seenNotifications = null;
@@ -73,8 +73,8 @@
   function addStack(s) { stackForm = s ? { ...s } : { id: '', host_id: filter === 'all' ? (hosts[0]?.id || '') : filter, name: '', directory: '', project: '', files: [] }; filesText = stackForm.files.join('\n'); modal = 'stack'; }
   async function saveHost(event) { event.preventDefault(); await attempt(async () => { await api(newConnection?'/hosts/new':'/hosts', { method: 'POST', body: JSON.stringify(newConnection?{name:hostForm.name,alias:hostForm.alias,...connectionForm}:hostForm) }); modal = null; await refresh(); notice = newConnection?'Host added. Open SSH setup to verify its fingerprint and authorize the service key.':'Host saved. Test its SSH connection next.'; }); }
   async function saveStack(event) { event.preventDefault(); await attempt(async () => { await api('/stacks', { method: 'POST', body: JSON.stringify({ ...stackForm, files: filesText.split('\n').map(s => s.trim()).filter(Boolean) }) }); modal = null; await refresh(); notice = 'Stack registered. Refresh to retrieve its services.'; }); }
-  function ask(title, detail, expected, run) { confirmTask = { title, detail, expected, run }; confirmation = ''; modal = 'confirm'; }
-  async function accept(event) { event.preventDefault(); if (confirmation !== confirmTask.expected) return; await attempt(async () => { await confirmTask.run(); modal = null; }); }
+  function ask(title, detail, run) { confirmTask = { title, detail, run }; modal = 'confirm'; }
+  async function accept(event) { event.preventDefault(); if (pending) return; await attempt(async () => { await confirmTask.run(); modal = null; }); }
   async function openJob(id) {
     logStack = null; stream?.close(); activeJob = await api(`/jobs/${id}`);
     if (activeJob.finished) return;
@@ -88,7 +88,7 @@
   function action(kind, item, name) {
     if (['stop', 'restart', 'update', 'prune-images', 'prune-containers', 'prune-build'].includes(name)) {
       const detail = name.startsWith('prune') ? 'This deletes unused Docker resources across the entire host. Pruning stopped containers also removes retained standalone rollback versions and their writable-layer data.' : name === 'update' ? 'Pull images and recreate this Compose stack. Services may be briefly unavailable.' : 'This may interrupt services in the selected stack.';
-      ask(`${name.replaceAll('-', ' ')} · ${item.name}`, detail, item.name, () => sendAction(kind, item, name, item.name));
+      ask(`${name.replaceAll('-', ' ')} · ${item.name}`, detail, () => sendAction(kind, item, name, item.name));
     } else attempt(() => sendAction(kind, item, name));
   }
   function toggle(id) { selected = selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]; }
@@ -132,12 +132,12 @@
         error = e.message;
       }
     };
-    if (action === 'update') ask(`Update ${ids.length} stacks`, `Targets: ${stacks.filter(s => ids.includes(s.id)).map(s => `${hostName(s.host_id)} / ${s.name}`).join(', ')}. Updates run one at a time on each host.`, 'UPDATE SELECTED', run);
+    if (action === 'update') ask(`Update ${ids.length} stacks`, `Targets: ${stacks.filter(s => ids.includes(s.id)).map(s => `${hostName(s.host_id)} / ${s.name}`).join(', ')}. Updates run one at a time on each host.`, run);
     else await attempt(run);
   }
   function openTerminal(hostId,containerId,name) { stream?.close();activeJob=null;logStack=null;terminalTarget={hostId,containerId,name}; }
   let terminalTarget=null;
-  function remove(kind, item) { ask(`Remove ${item.name}`, kind === 'hosts' ? 'Remove this host from Dockmin. Remove its registered stacks first.' : 'Remove this stack from Dockmin’s configuration. Its Docker services and files stay on the host.', item.name, async () => { await api(`/${kind}/${item.id}`, { method: 'DELETE' }); await refresh(); }); }
+  function remove(kind, item) { ask(`Remove ${item.name}`, kind === 'hosts' ? 'Remove this host from Dockmin. Remove its registered stacks first.' : 'Remove this stack from Dockmin’s configuration. Its Docker services and files stay on the host.', async () => { await api(`/${kind}/${item.id}`, { method: 'DELETE' }); await refresh(); }); }
 </script>
 
 {#if !ready}
@@ -233,7 +233,7 @@
   <div class="modal-backdrop"><dialog class="modal" aria-labelledby="modal-title" use:modalDialog onclose={() => modal = null} oncancel={() => modal = null}><button class="modal-close" onclick={() => modal = null} aria-label="Close dialog">×</button>
     {#if modal === 'host'}<form onsubmit={saveHost}><span class="eyebrow">FLEET CONFIGURATION</span><h2 id="modal-title">{hostForm.id ? 'Edit host' : 'Add a host'}</h2><p>Register an existing alias or configure a new machine directly.</p>{#if !hostForm.id}<label class="inline-option"><input type="checkbox" bind:checked={newConnection}/> Configure a new SSH connection</label>{/if}<label>Display name<input bind:value={hostForm.name} placeholder="Living room PC" required maxlength="100" /></label><label>SSH alias<input bind:value={hostForm.alias} placeholder="docker-pc1" required maxlength="100" list="ssh-aliases" /><datalist id="ssh-aliases">{#each aliases as alias}<option value={alias}></option>{/each}</datalist></label><div>{#if newConnection}<label>Hostname or IP address<input bind:value={connectionForm.address} required placeholder="100.x.x.x or LAN address"/></label><label>SSH account<input bind:value={connectionForm.user} required/></label><label>SSH port<input type="number" min="1" max="65535" bind:value={connectionForm.port} required/></label>{/if}</div><small>Verify the host fingerprint in SSH setup, then authorize the service key using the remote account’s password.</small><button class="primary" disabled={pending}>Save host</button></form>
     {:else if modal === 'stack'}<form onsubmit={saveStack}><span class="eyebrow">EXISTING COMPOSE STACK</span><h2 id="modal-title">{stackForm.id ? 'Edit stack' : 'Register a stack'}</h2><label>Host<select bind:value={stackForm.host_id} required>{#each hosts as h}<option value={h.id}>{h.name}</option>{/each}</select></label><label>Stack name<input bind:value={stackForm.name} placeholder="Media server" required maxlength="100" /></label><label>Absolute directory on host<input bind:value={stackForm.directory} placeholder="/srv/docker/media" required /></label><label>Compose project name <span>(optional)</span><input bind:value={stackForm.project} placeholder="Use the directory default" /></label><label>Compose files <span>(optional, one per line in order)</span><textarea bind:value={filesText} placeholder="compose.yml&#10;compose.production.yml" rows="2"></textarea></label><small>Leave project and files empty to use Compose defaults. Match any options used when this stack was deployed.</small><button class="primary" disabled={pending}>Save stack</button></form>
-    {:else if modal === 'confirm'}<form onsubmit={accept}><span class="eyebrow">CONFIRM OPERATION</span><h2 id="modal-title">{confirmTask.title}</h2><p>{confirmTask.detail}</p><label>Type <strong>{confirmTask.expected}</strong> to continue<input bind:value={confirmation} autocomplete="off" required /></label><button class="primary" disabled={pending || confirmation !== confirmTask.expected}>Confirm</button></form>{/if}
+    {:else if modal === 'confirm'}<form onsubmit={accept}><span class="eyebrow">CONFIRM OPERATION</span><h2 id="modal-title">{confirmTask.title}</h2><p>{confirmTask.detail}</p><button class="primary" disabled={pending}>Confirm</button></form>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   </dialog></div>
 {/if}

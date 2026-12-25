@@ -17,9 +17,9 @@ test('Compose edits require validation and confirmation; typing after validation
  render(ComposeEditor,{stack,api,onjob});await fireEvent.click(screen.getByRole('button',{name:'Edit Compose'}));
  const editor=await screen.findByLabelText(file.path);await fireEvent.input(editor,{target:{value:'services:\n  app: {}'}});
  expect(screen.queryByRole('button',{name:'Save Compose files'})).toBeNull();
- await fireEvent.click(screen.getByRole('button',{name:'Validate and preview'}));const confirm=await screen.findByLabelText('Type Media to save');await fireEvent.input(confirm,{target:{value:'Media'}});
+ await fireEvent.click(screen.getByRole('button',{name:'Validate and preview'}));await screen.findByRole('button',{name:'Save Compose files'});
  await fireEvent.input(editor,{target:{value:'services: {}\n'}});expect(screen.queryByRole('button',{name:'Save Compose files'})).toBeNull();
- await fireEvent.click(screen.getByRole('button',{name:'Validate and preview'}));await screen.findByRole('button',{name:'Save Compose files'});await fireEvent.submit(editor.closest('form'));await waitFor(()=>expect(onjob).toHaveBeenCalledWith('job'));
+ await fireEvent.click(screen.getByRole('button',{name:'Validate and preview'}));await fireEvent.click(await screen.findByRole('button',{name:'Save Compose files'}));await waitFor(()=>expect(onjob).toHaveBeenCalledWith('job'));
  const writes=api.mock.calls.filter(([path,options])=>path.endsWith('/compose')&&options?.method==='POST');expect(writes).toHaveLength(1);expect(JSON.parse(writes[0][1].body).confirm).toBe('Media');
 });
 test('scheduled checks save the enabled interval without invoking an update action',async()=>{
@@ -37,13 +37,13 @@ test('data restore confirms the targets and leaves configuration restoration opt
  const api=vi.fn(async path=>path.endsWith('/data')?{mounts:[]}:path.endsWith('/data-backups')?{backups:[backup]}:{job:{id:'restore-job'}}),onjob=vi.fn();
  render(StackTools,{stack,api,onjob});await fireEvent.click(screen.getByRole('button',{name:'Data backups'}));await fireEvent.click(await screen.findByRole('button',{name:'Restore',exact:true}));
  expect(screen.getByText('Targets: media-data')).toBeTruthy();expect(screen.getByLabelText('Also restore the matching images and Compose configuration').checked).toBe(false);
- const confirmation=screen.getByLabelText('Type RESTORE Media');await fireEvent.input(confirmation,{target:{value:'RESTORE Media'}});await fireEvent.submit(confirmation.closest('form'));await waitFor(()=>expect(onjob).toHaveBeenCalledWith('restore-job'));
+ await fireEvent.click(screen.getByRole('button',{name:'Confirm restore'}));await waitFor(()=>expect(onjob).toHaveBeenCalledWith('restore-job'));
  expect(api).toHaveBeenCalledWith('/stacks/s/restore',expect.objectContaining({body:JSON.stringify({backup:'b',confirm:'RESTORE Media',configuration:false})}));
 });
 test('host bootstrap clears one-time credentials from the form',async()=>{
  const api=vi.fn(async path=>path.endsWith('/connection')?{connection:null}:path.endsWith('/identity')?{hostname:'192.168.1.2',port:22,user:'jim',public_keys:[]}:path.endsWith('/keys')?{keys:[{algorithm:'ssh-ed25519',fingerprint:'SHA256:test',trusted:true}],has_trusted_keys:true}:{authorized:true,docker_ready:true});
  render(HostTools,{host:{id:'h',name:'Office',alias:'office'},api,stacks:[],changed:vi.fn()});await fireEvent.click(screen.getByRole('button',{name:'SSH setup'}));const input=await screen.findByLabelText('Remote SSH account password');await fireEvent.input(input,{target:{value:'one-time-password'}});
- const confirmations=screen.getAllByLabelText('Type office');await fireEvent.input(confirmations[0],{target:{value:'office'}});await fireEvent.submit(input.closest('form'));
+ await fireEvent.click(screen.getByRole('button',{name:'Authorize service key'}));
  await waitFor(()=>expect(api).toHaveBeenCalledWith('/hosts/h/bootstrap',expect.objectContaining({body:JSON.stringify({password:'one-time-password',private_key:'',confirm:'office'})})));expect(input.value).toBe('');
 });
 

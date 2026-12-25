@@ -1,16 +1,16 @@
 <script>
  export let stack,api,onjob;
- let mode='',pending=false,error='',mounts=[],selected=[],backups=[],checkpoints=[],policy={auto_rollback:false,health_timeout:120},task=null,confirmation='',restoreConfiguration=false;
+ let mode='',pending=false,error='',mounts=[],selected=[],backups=[],checkpoints=[],policy={auto_rollback:false,health_timeout:120},task=null,restoreConfiguration=false;
  function dialog(node){node.showModal();return{destroy(){node.close();}};}
  async function load(which){mode=which;task=null;error='';pending=true;try{
   if(which==='data'){const[data,saved]=await Promise.all([api(`/stacks/${stack.id}/data`),api(`/stacks/${stack.id}/data-backups`)]);mounts=data.mounts;backups=saved.backups;selected=mounts.filter(m=>!m.read_only&&!m.shared_with.length).map(m=>m.id);}
   else{const result=await api(`/stacks/${stack.id}/checkpoints`);checkpoints=result.checkpoints;policy=result.policy;}
  }catch(e){error=e.message;}finally{pending=false;}}
- function ask(action,point=null){confirmation='';task={action,point,expected:`${action==='backup'?'BACKUP':action==='restore'?'RESTORE':action==='deploy'?'DEPLOY':'ROLLBACK'} ${stack.name}`};}
+ function ask(action,point=null){task={action,point,expected:`${action==='backup'?'BACKUP':action==='restore'?'RESTORE':action==='deploy'?'DEPLOY':'ROLLBACK'} ${stack.name}`};}
  async function run(event){event.preventDefault();pending=true;error='';try{let path,body;
-  if(task.action==='backup'){path=`/stacks/${stack.id}/data-backups`;body={mount_ids:selected,confirm:confirmation};}
-  else if(task.action==='restore'){path=`/stacks/${stack.id}/restore`;body={backup:task.point.id,confirm:confirmation,configuration:restoreConfiguration};}
-  else{path=`/stacks/${stack.id}/${task.action}`;body={checkpoint:task.point?.id||'',confirm:confirmation};}
+  if(task.action==='backup'){path=`/stacks/${stack.id}/data-backups`;body={mount_ids:selected,confirm:task.expected};}
+  else if(task.action==='restore'){path=`/stacks/${stack.id}/restore`;body={backup:task.point.id,confirm:task.expected,configuration:restoreConfiguration};}
+  else{path=`/stacks/${stack.id}/${task.action}`;body={checkpoint:task.point?.id||'',confirm:task.expected};}
   const result=await api(path,{method:'POST',body:JSON.stringify(body)});await onjob(result.job.id);mode='';
  }catch(e){error=e.message;}finally{pending=false;}}
  async function savePolicy(event){event.preventDefault();pending=true;error='';try{await api(`/stacks/${stack.id}/deployment-policy`,{method:'POST',body:JSON.stringify(policy)});}catch(e){error=e.message;}finally{pending=false;}}
@@ -32,5 +32,5 @@
 {/if}
 {:else}<h3>{task.action} · {stack.name}</h3><p>{task.action==='restore'?'Restoring replaces the saved mounts’ current contents. Dockmin takes a safety backup first and verifies archive checksums. A failed partial restore leaves services stopped.':task.action==='backup'?'This temporarily stops the stack while selected data is archived. Large media directories can take considerable time and disk space.':task.action==='rollback'?'Restore the checkpoint’s images and Compose configuration. This interrupts services and does not undo changes to application data.':'Apply the saved Compose configuration. Services may restart while Dockmin waits for health.'}</p>
 {#if task.action==='restore'}<p>Targets: {task.point.sources.join(', ')}</p><label class="inline-option"><input type="checkbox" bind:checked={restoreConfiguration}/> Also restore the matching images and Compose configuration</label>{/if}
-<form onsubmit={run}><label>Type {task.expected}<input bind:value={confirmation} autocomplete="off"/></label><button class="primary" disabled={pending||confirmation!==task.expected}>Confirm {task.action}</button><button type="button" onclick={()=>task=null} disabled={pending}>Back</button></form>
+<form onsubmit={run}><button class="primary" disabled={pending}>Confirm {task.action}</button><button type="button" onclick={()=>task=null} disabled={pending}>Back</button></form>
 {/if}</dialog>{/if}

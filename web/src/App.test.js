@@ -61,9 +61,8 @@ test('Update All confirms the targets and submits only stacks with confirmed upd
   expect(calls.filter(c => c.body?.action === 'update')).toHaveLength(0);
   expect(screen.getByRole('dialog').textContent).toContain('Office / media');
   expect(screen.getByRole('dialog').textContent).not.toContain('Office / books');
-  const input = screen.getByRole('dialog').querySelector('input');
-  await fireEvent.input(input, { target: { value: 'UPDATE SELECTED' } });
-  await fireEvent.submit(input.closest('form'));
+  expect(screen.getByRole('dialog').querySelector('input')).toBeNull();
+  await fireEvent.click(screen.getByRole('button',{name:'Confirm'}));
   await waitFor(() => expect(calls.some(c => c.body?.action === 'update')).toBe(true));
   const request = calls.find(c => c.body?.action === 'update').body;
   expect(request.stack_ids).toEqual(['media']);
