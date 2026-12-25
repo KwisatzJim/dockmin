@@ -67,14 +67,26 @@ pub fn remote_command(stack: Option<&Stack>, action: &str) -> anyhow::Result<Str
         let c = compose(s);
         let sub = match action {
             "refresh" => format!("{c} ps --all --format json"),
-            "start" => {
+            "start" | "restart" => {
+                let args = if action == "start" {
+                    vec!["up", "-d"]
+                } else {
+                    vec!["restart"]
+                };
                 return Ok(crate::remote::python(
-                    "result=compose(['up','-d'])\nprint(result.stdout,flush=True)",
-                    &serde_json::json!({"stack":s}),
+                    &format!(
+                        r#"{}
+args=data['args']
+required=compose(['ps','--orphans=false','--status','running','--services']).stdout.split() if args==['restart'] else []
+result=compose(args)
+print(result.stdout,flush=True)
+verify_networks(required=required)"#,
+                        crate::recovery::FUNCTIONS
+                    ),
+                    &serde_json::json!({"stack":s,"args":args}),
                 ));
             }
             "stop" => format!("{c} stop"),
-            "restart" => format!("{c} restart"),
             "update" => format!("{c} pull && {c} up -d"),
             "check-updates" => format!(
                 r#"command -v docker >/dev/null && docker buildx version >/dev/null && ids=$({c} ps -q) && for id in $ids; do
@@ -181,7 +193,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("bin")).unwrap();
         std::fs::create_dir_all(folder.join(".dockmin")).unwrap();
         let docker = folder.join("bin/docker");
-        std::fs::write(&docker, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        std::fs::write(&docker, "#!/bin/sh\ncase \"$*\" in *' ps --orphans=false -q') exit 0;; esac\nprintf '%s\\n' \"$@\"\n").unwrap();
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(folder.join("compose.yaml"), "services: {}\n").unwrap();
         let active = folder.join(".dockmin/active-images.json");

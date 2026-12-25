@@ -20,7 +20,7 @@ def embedded(file, name):
     return re.search(r'(?:pub )?const ' + name + r': &str = r#"(.*?)"#;', text, re.S)[1]
 
 class RollbackCheckpointTests(unittest.TestCase):
-    def exercise(self, fail_health=False, dotenv_present=None):
+    def exercise(self, fail_health=False, dotenv_present=None, fail_connectivity=False):
         with tempfile.TemporaryDirectory(prefix='dockmin-rollback-test-') as folder:
             root = Path(folder)
             source = root / 'compose.yaml'
@@ -40,8 +40,19 @@ class RollbackCheckpointTests(unittest.TestCase):
             def compose(args, *unused, **kwargs):
                 if fail_health and args[0] == 'up':
                     raise RuntimeError('Simulated health failure')
-                return SimpleNamespace(stdout='')
+                return SimpleNamespace(stdout='web-container'
+                                       if args == ['ps', '--orphans=false', '-q'] else '')
+            def execute(args):
+                self.assertEqual(args, ['docker', 'inspect', 'web-container'])
+                return SimpleNamespace(stdout=json.dumps([{
+                    'Config': {'Labels': {'com.docker.compose.service': 'web'}},
+                    'HostConfig': {'NetworkMode': 'test_default'},
+                    'NetworkSettings': {'Networks': {'test_default': {
+                        'EndpointID': '' if fail_connectivity else 'web-endpoint',
+                    }}},
+                }]))
             env['compose'] = compose
+            env['execute'] = execute
             env['ensure_checkpoint_images'] = lambda point: None
             point = dict(files=[dict(backup=str(saved), path=str(source),
                          sha256=env['digest'](saved.read_bytes()))],
@@ -51,6 +62,9 @@ class RollbackCheckpointTests(unittest.TestCase):
             if fail_health:
                 with self.assertRaisesRegex(RuntimeError, 'health failure'):
                     env['restore_checkpoint'](point)
+            elif fail_connectivity:
+                with self.assertRaisesRegex(RuntimeError, 'web.*no Docker network endpoint'):
+                    env['restore_checkpoint'](point)
             else:
                 env['restore_checkpoint'](point)
             env['checkpoint_root'] = lambda: root / 'points'
@@ -58,13 +72,16 @@ class RollbackCheckpointTests(unittest.TestCase):
             self.assertEqual(source.read_text(), 'configuration A')
             self.assertEqual(dotenv.exists(), dotenv_present is not False)
             self.assertEqual(Path(next_point['files'][0]['backup']).read_text(),
-                             'configuration B' if fail_health else 'configuration A')
+                             'configuration B' if fail_health or fail_connectivity else 'configuration A')
 
     def test_successful_rollback_updates_next_checkpoint(self):
         self.exercise()
 
     def test_failed_rollback_does_not_mark_configuration_good(self):
         self.exercise(fail_health=True)
+
+    def test_rollback_does_not_mark_detached_service_as_ready(self):
+        self.exercise(fail_connectivity=True)
 
     def test_rollback_removes_dotenv_if_checkpoint_records_absence(self):
         self.exercise(dotenv_present=False)

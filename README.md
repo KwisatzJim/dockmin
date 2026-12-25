@@ -75,10 +75,11 @@ cargo build --locked
 python3 tests/container_cleanup.py
 python3 tests/recovery_checkpoint.py
 python3 tests/update_images.py
+python3 tests/compose_readiness.py
 python3 tests/smoke.py
 ```
 
-The three regression scripts above use temporary files and simulated Docker
+The four regression scripts above use temporary files and simulated Docker
 responses. The smoke test runs the actual service with disposable configuration and a fake
 SSH executable. It never connects to your LAN PCs or changes real containers.
 
@@ -287,6 +288,18 @@ rollback runs if applying configuration or health checks fail. It defaults off.
 Services without health checks must stay running; services with health checks
 must become healthy within the selected deadline. Add application health checks
 when running state alone is insufficient.
+
+Dockmin checks running Compose containers for a Docker network endpoint and
+requested published ports after start, restart, deploy, update and rollback.
+Host, shared and disabled networking are exempt. Restart also checks that
+previously running services return. During deploy or update, Dockmin makes
+one targeted attempt to recreate fully disconnected services without their
+dependencies and verifies the result before saving a successful deployment.
+Recreation replaces the service containers and their writable layers. Keep
+persistent data in volumes or bind mounts. Start, restart and rollback report
+network problems without this additional recreation. These checks do not
+probe application URLs or guarantee every network attachment is present.
+If a service binds to a VPN address, ensure that address is available at boot.
 
 A rollback keeps application data. Database migrations require a matching data
 backup and an explicit data restore. After rollback, the active image override

@@ -120,6 +120,51 @@ def load_checkpoint(ident):
     if point['stack_id']!=s['id']:raise RuntimeError('Checkpoint belongs to another stack.')
     return point
 def running_services():return compose(['ps','--status','running','--services']).stdout.split()
+# A running process can have lost its endpoint after a failed host-port bind.
+# Use Docker's creation-time settings so restart never applies edited Compose files.
+def port_matches(number,actual):
+    if number in (None,'','0'):return True
+    if '-' not in number:return number==actual
+    low,high=number.split('-',1)
+    return bool(actual and actual.isdigit() and int(low)<=int(actual)<=int(high))
+def network_failures(required=()):
+    ids=compose(['ps','--orphans=false','-q']).stdout.split()
+    containers=json.loads(execute(['docker','inspect']+ids).stdout) if ids else []
+    seen=set(); failures={}
+    for c in containers:
+        labels=c['Config'].get('Labels') or {}
+        name=labels.get('com.docker.compose.service')
+        if not name or labels.get('com.docker.compose.oneoff','').lower()=='true':continue
+        seen.add(name)
+        host=c['HostConfig']; mode=host.get('NetworkMode') or 'default'
+        if mode in ('none','host') or mode.startswith('container:'):continue
+        runtime=c.get('NetworkSettings') or {}
+        networks=runtime.get('Networks') or {}
+        if not any((n or {}).get('EndpointID') for n in networks.values()):
+            failures[name]='no Docker network endpoint'
+            continue
+        ports=runtime.get('Ports') or {}
+        for port,bindings in (host.get('PortBindings') or {}).items():
+            for binding in bindings or []:
+                ip=binding.get('HostIp'); number=binding.get('HostPort')
+                if not any((not ip or ip==actual.get('HostIp')) and
+                           port_matches(number,actual.get('HostPort'))
+                           for actual in ports.get(port) or []):
+                    failures[name]='missing published port '+port
+    for name in set(required)-seen:failures[name]='service no longer running'
+    return failures
+def verify_networks(repair=False,required=()):
+    failures=network_failures(required)
+    if repair and failures:
+        # Only replace disconnected services during an authorized deployment.
+        detached=sorted(k for k,v in failures.items() if v=='no Docker network endpoint')
+        if detached:
+            print('Recreating disconnected services: '+', '.join(detached),flush=True)
+            compose(['up','-d','--force-recreate','--no-deps','--no-build','--pull','never',
+                     '--wait','--wait-timeout',str(data['health_timeout']),'--']+detached)
+            failures=network_failures(failures)
+    if failures:
+        raise RuntimeError('Docker networking failed: '+', '.join(k+' ('+v+')' for k,v in failures.items()))
 def save_checkpoint(ident,require_containers=True):
     root=checkpoint_root()/ident;root.mkdir(parents=True,mode=0o700,exist_ok=False);files=[]
     good=pathlib.Path(s['directory'])/'.dockmin'/'last-good';known=None
@@ -172,6 +217,7 @@ def restore_checkpoint(point):
     currently=running_services();stop=[name for name in currently if name not in point['running']]
     if stop:compose(['stop']+stop)
     if point['running']:compose(['up','-d','--no-build','--pull','never','--wait','--wait-timeout',str(data.get('health_timeout',120))]+point['running'])
+    if point['running']:verify_networks(required=point['running'])
     remember_good_files(overwrite=True)
 "#;
 const UPDATE: &str = r#"
@@ -189,6 +235,7 @@ try:
     started=True
     print('Applying configuration and waiting for health...',flush=True)
     result=compose(['up','-d','--wait','--wait-timeout',str(data['health_timeout'])]);print(result.stdout,flush=True)
+    verify_networks(repair=True)
     if data['pull']:
         # Compose can retain a stale container despite a successful pull/up.
         # Compare actual image IDs rather than trusting Compose's image label.
@@ -208,6 +255,7 @@ try:
         if stale:
             print('Replacing containers still using older images: '+', '.join(sorted(stale)),flush=True)
             result=compose(['up','-d','--force-recreate','--no-deps','--wait','--wait-timeout',str(data['health_timeout'])]+sorted(stale));print(result.stdout,flush=True)
+            verify_networks(required=stale)
             remaining=stale_services()
             if remaining:raise RuntimeError('Containers still use older images after recreation: '+', '.join(sorted(remaining)))
     remember_good_files(overwrite=True)

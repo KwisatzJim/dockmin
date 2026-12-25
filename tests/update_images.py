@@ -2,19 +2,20 @@
 import contextlib
 import io
 import json
-from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 
-SCRIPT = (Path(__file__).resolve().parents[1] / 'src/recovery.rs').read_text().split('const UPDATE: &str = r#"', 1)[1].split('"#;', 1)[0]
+from recovery_checkpoint import embedded
 
 
 class UpdateImages(unittest.TestCase):
     def run_update(self, actual='old', pull=True, recreate_works=True, recreate_fails=False, auto_rollback=False):
         calls, remembered, restored = [], [], []
         containers = [
-            {'Config': {'Labels': {'com.docker.compose.service': service}}, 'Image': image}
+            {'Config': {'Labels': {'com.docker.compose.service': service}}, 'Image': image,
+             'HostConfig': {'NetworkMode': 'test_default'},
+             'NetworkSettings': {'Networks': {'test_default': {'EndpointID': service}}}}
             for service, image in [('db', actual), ('app', 'current-app')]
         ]
 
@@ -23,7 +24,7 @@ class UpdateImages(unittest.TestCase):
             output = ''
             if args == ['config', '--format', 'json']:
                 output = json.dumps({'services': {'db': {'image': 'postgres:14'}, 'app': {'image': 'app:latest'}}})
-            if args == ['ps', '-q']:
+            if args in (['ps', '-q'], ['ps', '--orphans=false', '-q']):
                 output = 'db-container app-container'
             if '--force-recreate' in args:
                 if recreate_fails:
@@ -40,7 +41,9 @@ class UpdateImages(unittest.TestCase):
             return SimpleNamespace(stdout=json.dumps(output))
 
         with tempfile.TemporaryDirectory() as directory:
-            context = dict(json=json, pathlib=__import__('pathlib'), s={'directory': directory},
+            context = {}
+            exec(embedded('recovery.rs', 'FUNCTIONS'), context)
+            context.update(json=json, pathlib=__import__('pathlib'), s={'directory': directory},
                            data={'snapshot': 'test', 'pull': pull, 'health_timeout': 120, 'auto_rollback': auto_rollback},
                            compose=compose, execute=execute, sources=lambda: [],
                            save_checkpoint=lambda *a, **kw: {'images': {'db': {}}},
@@ -48,7 +51,7 @@ class UpdateImages(unittest.TestCase):
                            restore_checkpoint=lambda p: restored.append(True))
             with contextlib.redirect_stdout(io.StringIO()):
                 try:
-                    exec(SCRIPT, context)
+                    exec(embedded('recovery.rs', 'UPDATE'), context)
                 except RuntimeError as error:
                     return calls, remembered, restored, str(error)
         return calls, remembered, restored, None
